@@ -11,12 +11,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.eltonkola.bota.Country
 import com.eltonkola.bota.WorldMap
 import com.eltonkola.bota.WorldMapCountries
+import com.eltonkola.bota.WorldMapPaths
+import kotlin.text.contains
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -41,6 +44,17 @@ fun App(
                 }
             }
 
+            val countries = WorldMapPaths.data
+                .map { country ->
+                    if (country.name.contains("er")) {
+                        country.copy(fillColor = Color.Green)
+                    } else if (country.id == "US"){
+                        country.copy(fillColor = Color.Red)
+                    } else {
+                        country
+                    }
+                }
+
             Column(
                 modifier = Modifier.fillMaxSize(),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -61,11 +75,12 @@ fun App(
                         .background(MaterialTheme.colorScheme.tertiaryContainer)
                 ) {
                     WorldMap(
+                        countriesPath = countries,
                         interactive = true,
                         showControls = showControls,
                         modifier = Modifier.fillMaxSize(),
-                        highlightedCountryIds = selectedCountryIds,
-                        onCountryClick = onToggleCountry
+                        //highlightedCountryIds = selectedCountryIds,
+                        onCountryClick = /*onToggleCountry*/{}
                     )
                 }
 

@@ -27,12 +27,42 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.min
 
-// A helper data class to hold the pre-parsed, renderable path information.
 private data class RenderableCountry(
     val id: String,
     val name: String,
-    val renderablePaths: List<Path>
+    val renderablePaths: List<Path>,
+    val fillColor: Color? = null
 )
+
+private data class MapMetrics(
+    val fitScale: Float,
+    val paddingX: Float,
+    val paddingY: Float
+)
+
+private const val SvgWidth = 2000f
+private const val SvgHeight = 857f
+
+private fun CountryPath.toRenderableCountry(): RenderableCountry {
+    return RenderableCountry(
+        id = id,
+        name = name,
+        renderablePaths = paths.map { PathParser().parsePathString(it).toPath() },
+        fillColor = fillColor
+    )
+}
+
+private fun calculateMapMetrics(width: Float, height: Float): MapMetrics {
+    val fitScale = min(width / SvgWidth, height / SvgHeight)
+    val scaledSvgWidth = SvgWidth * fitScale
+    val scaledSvgHeight = SvgHeight * fitScale
+
+    return MapMetrics(
+        fitScale = fitScale,
+        paddingX = (width - scaledSvgWidth) / 2f,
+        paddingY = (height - scaledSvgHeight) / 2f
+    )
+}
 
 // Truly pixel-perfect path hit detection without bounds checking
 private fun isPointInPath(point: Offset, path: Path): Boolean {
@@ -99,6 +129,41 @@ private fun isPointInPath(point: Offset, path: Path): Boolean {
  * This version uses pixel-perfect hit detection by rendering paths to bitmaps.
  *
  * @param modifier The modifier to be applied to this composable.
+ * @param countriesPath A list of countries with optional per-country fill colors.
+ * @param onCountryClick A lambda invoked with the `Country` object when clicked.
+ * @param defaultColor The default color for countries.
+ * @param strokeColor The color for country borders.
+ */
+@Composable
+fun WorldMap(
+    modifier: Modifier = Modifier,
+    countriesPath: List<CountryPath>,
+    interactive: Boolean = true,
+    showControls: Boolean = false,
+    onCountryClick: (Country) -> Unit = {},
+    defaultColor: Color = Color(0xFFECECEC),
+    strokeColor: Color = Color.Black
+) {
+    val renderableCountries = remember(countriesPath) {
+        countriesPath.map(CountryPath::toRenderableCountry)
+    }
+
+    WorldMapContent(
+        modifier = modifier,
+        renderableCountries = renderableCountries,
+        interactive = interactive,
+        showControls = showControls,
+        onCountryClick = onCountryClick,
+        strokeColor = strokeColor,
+        fillColorForCountry = { it.fillColor ?: defaultColor }
+    )
+}
+
+/**
+ * A zoomable and pannable Jetpack Compose composable that renders a world map.
+ * This version uses pixel-perfect hit detection by rendering paths to bitmaps.
+ *
+ * @param modifier The modifier to be applied to this composable.
  * @param highlightedCountryIds A Set of country IDs to be highlighted.
  * @param onCountryClick A lambda invoked with the `Country` object when clicked.
  * @param defaultColor The default color for countries.
@@ -117,21 +182,39 @@ fun WorldMap(
     strokeColor: Color = Color.Black
 ) {
     val renderableCountries = remember(WorldMapPaths.data) {
-        WorldMapPaths.data.map { countryPath ->
-            RenderableCountry(
-                id = countryPath.id,
-                name = countryPath.name,
-                renderablePaths = countryPath.paths.map { PathParser().parsePathString(it).toPath() }
-            )
-        }
+        WorldMapPaths.data.map(CountryPath::toRenderableCountry)
     }
 
+    WorldMapContent(
+        modifier = modifier,
+        renderableCountries = renderableCountries,
+        interactive = interactive,
+        showControls = showControls,
+        onCountryClick = onCountryClick,
+        strokeColor = strokeColor,
+        fillColorForCountry = { country ->
+            if (country.id in highlightedCountryIds) {
+                highlightColor
+            } else {
+                defaultColor
+            }
+        }
+    )
+}
+
+@Composable
+private fun WorldMapContent(
+    modifier: Modifier,
+    renderableCountries: List<RenderableCountry>,
+    interactive: Boolean,
+    showControls: Boolean,
+    onCountryClick: (Country) -> Unit,
+    strokeColor: Color,
+    fillColorForCountry: (RenderableCountry) -> Color
+) {
     var scale by remember { mutableStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
-
-    val svgWidth = 2000f
-    val svgHeight = 857f
 
     LaunchedEffect(interactive) {
         if (!interactive) {
@@ -139,38 +222,47 @@ fun WorldMap(
             offset = Offset.Zero
         }
     }
-    Box(
-        modifier = if(interactive) modifier
-            .clipToBounds()
-            .onSizeChanged { canvasSize = it }
-            .pointerInput(Unit) {
-                detectTransformGestures { centroid, pan, zoom, _ ->
-                    val newScale = (scale * zoom).coerceIn(0.5f, 1000f)
 
-                    // Calculate the zoom pivot point correctly
-                    val pivotX = centroid.x - canvasSize.width / 2f
-                    val pivotY = centroid.y - canvasSize.height / 2f
+    val boxModifier = modifier
+        .clipToBounds()
+        .onSizeChanged { canvasSize = it }
+        .then(
+            if (interactive) {
+                Modifier.pointerInput(Unit) {
+                    detectTransformGestures { centroid, pan, zoom, _ ->
+                        val newScale = (scale * zoom).coerceIn(0.5f, 1000f)
 
-                    // Apply zoom scaling to current offset, then adjust for pivot
-                    val newOffset = Offset(
-                        x = offset.x * zoom - pivotX * (zoom - 1f) + pan.x,
-                        y = offset.y * zoom - pivotY * (zoom - 1f) + pan.y
-                    )
+                        // Calculate the zoom pivot point correctly
+                        val pivotX = centroid.x - canvasSize.width / 2f
+                        val pivotY = centroid.y - canvasSize.height / 2f
 
-                    // Calculate bounds for the new scale
-                    val contentWidth = canvasSize.width * newScale
-                    val contentHeight = canvasSize.height * newScale
+                        // Apply zoom scaling to current offset, then adjust for pivot
+                        val newOffset = Offset(
+                            x = offset.x * zoom - pivotX * (zoom - 1f) + pan.x,
+                            y = offset.y * zoom - pivotY * (zoom - 1f) + pan.y
+                        )
 
-                    val maxOffsetX = (contentWidth - canvasSize.width).coerceAtLeast(0f) / 2f
-                    val maxOffsetY = (contentHeight - canvasSize.height).coerceAtLeast(0f) / 2f
+                        // Calculate bounds for the new scale
+                        val contentWidth = canvasSize.width * newScale
+                        val contentHeight = canvasSize.height * newScale
 
-                    offset = Offset(
-                        x = newOffset.x.coerceIn(-maxOffsetX, maxOffsetX),
-                        y = newOffset.y.coerceIn(-maxOffsetY, maxOffsetY)
-                    )
-                    scale = newScale
+                        val maxOffsetX = (contentWidth - canvasSize.width).coerceAtLeast(0f) / 2f
+                        val maxOffsetY = (contentHeight - canvasSize.height).coerceAtLeast(0f) / 2f
+
+                        offset = Offset(
+                            x = newOffset.x.coerceIn(-maxOffsetX, maxOffsetX),
+                            y = newOffset.y.coerceIn(-maxOffsetY, maxOffsetY)
+                        )
+                        scale = newScale
+                    }
                 }
-            } else Modifier
+            } else {
+                Modifier
+            }
+        )
+
+    Box(
+        modifier = boxModifier
     ) {
         Canvas(
             modifier = Modifier
@@ -185,20 +277,18 @@ fun WorldMap(
                     detectTapGestures { tapOffset ->
                         if (canvasSize == IntSize.Zero) return@detectTapGestures
 
+                        val metrics = calculateMapMetrics(
+                            width = canvasSize.width.toFloat(),
+                            height = canvasSize.height.toFloat()
+                        )
+
                         // Pixel-perfect hit detection
                         val clickedCountry = renderableCountries.asReversed().firstOrNull { country ->
                             country.renderablePaths.any { path ->
-                                // Convert tap coordinates to SVG space
-                                val fitScale = min(canvasSize.width / svgWidth, canvasSize.height / svgHeight)
-                                val scaledSvgWidth = svgWidth * fitScale
-                                val scaledSvgHeight = svgHeight * fitScale
-                                val paddingX = (canvasSize.width - scaledSvgWidth) / 2f
-                                val paddingY = (canvasSize.height - scaledSvgHeight) / 2f
-
                                 // Convert tap to SVG coordinates
                                 val svgPoint = Offset(
-                                    x = (tapOffset.x - paddingX) / fitScale,
-                                    y = (tapOffset.y - paddingY) / fitScale
+                                    x = (tapOffset.x - metrics.paddingX) / metrics.fitScale,
+                                    y = (tapOffset.y - metrics.paddingY) / metrics.fitScale
                                 )
 
                                 // Use pixel-perfect path hit detection
@@ -212,28 +302,21 @@ fun WorldMap(
                     }
                 }
         ) {
-            // Calculate the fit scale to maintain aspect ratio
-            val fitScale = min(size.width / svgWidth, size.height / svgHeight)
-
-            // Calculate centering offsets
-            val scaledSvgWidth = svgWidth * fitScale
-            val scaledSvgHeight = svgHeight * fitScale
-            val paddingX = (size.width - scaledSvgWidth) / 2f
-            val paddingY = (size.height - scaledSvgHeight) / 2f
+            val metrics = calculateMapMetrics(width = size.width, height = size.height)
 
             withTransform({
-                translate(left = paddingX, top = paddingY)
-                scale(fitScale, fitScale, pivot = Offset.Zero)
+                translate(left = metrics.paddingX, top = metrics.paddingY)
+                scale(metrics.fitScale, metrics.fitScale, pivot = Offset.Zero)
             }) {
                 renderableCountries.forEach { country ->
-                    val fillColor = if (country.id in highlightedCountryIds) {
-                        highlightColor
-                    } else {
-                        defaultColor
-                    }
+                    val fillColor = fillColorForCountry(country)
                     country.renderablePaths.forEach { path ->
                         drawPath(path = path, color = fillColor, style = Fill)
-                        drawPath(path = path, color = strokeColor, style = Stroke(width = 0.5f / fitScale))
+                        drawPath(
+                            path = path,
+                            color = strokeColor,
+                            style = Stroke(width = 0.5f / metrics.fitScale)
+                        )
                     }
                 }
             }
